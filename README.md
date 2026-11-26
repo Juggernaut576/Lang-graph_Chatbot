@@ -1,6 +1,6 @@
 # LangGraph Chatbot
 
-A conversational chatbot built with Streamlit, LangGraph, and Groq. Each Streamlit browser session gets its own conversation thread, and messages are kept in memory while the app is running.
+A conversational chatbot built with Streamlit, LangGraph, and Groq. Conversations are checkpointed in the local SQLite database `chatbot.db` and can be reopened from the sidebar after restarting the app.
 
 ## Requirements
 
@@ -45,8 +45,9 @@ Open the local URL printed by Streamlit in your browser.
 
 ## Project files
 
-- `app.py` — Streamlit chat interface and per-session conversation history.
-- `langgraph_backend.py` — LangGraph chat workflow and Groq model configuration.
+- `app.py` — Streamlit entry point for the SQLite-backed chat interface.
+- `streamit_frontend_database.py` — Chat UI, conversation selection, and persisted history display.
+- `langgraph_database_backend.py` — LangGraph chat workflow, Groq model configuration, and SQLite checkpoints.
 - `pyproject.toml` / `uv.lock` — project dependencies and locked versions.
 
-The API key is loaded from `.env`; do not commit that file. Conversation checkpoints are stored in memory and are not retained after the app process stops.
+The API key is loaded from `.env`; do not commit that file. `chatbot.db` is created in the project directory and should be kept to preserve conversations.
