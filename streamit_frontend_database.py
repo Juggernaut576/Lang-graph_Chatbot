@@ -6,6 +6,7 @@ from langchain_core.messages import HumanMessage
 
 from langgraph_database_backend import (
     chatbot,
+    delete_thread,
     retrieve_all_threads,
     retrieve_thread_history,
 )
@@ -16,6 +17,67 @@ def generate_thread_id():
 
 
 def main():
+    st.set_page_config(
+        page_title="LangGraph Chatbot",
+        page_icon="💬",
+        layout="wide",
+    )
+
+    st.markdown(
+        """
+        <style>
+        [data-testid="stSidebar"] {
+            background: linear-gradient(180deg, #111827 0%, #1f2937 100%);
+        }
+        [data-testid="stSidebar"] h1,
+        [data-testid="stSidebar"] h2,
+        [data-testid="stSidebar"] h3 {
+            color: #f9fafb;
+        }
+        [data-testid="stSidebar"] button {
+            border-radius: 8px;
+        }
+        [data-testid="stSidebar"] [data-testid="stButton"] button {
+            min-height: 44px;
+            border: none;
+            background: transparent;
+            color: #f9fafb;
+            box-shadow: none;
+        }
+        [data-testid="stSidebar"] [data-testid="stButton"] button:hover {
+            background: transparent;
+            color: #ffffff;
+        }
+        [class*="st-key-chat-tile-"] {
+            padding: 2px 4px;
+            border-radius: 10px;
+            transition: background 160ms ease;
+        }
+        [class*="st-key-chat-tile-"]:hover {
+            background: rgba(255, 255, 255, 0.07);
+        }
+        [class*="st-key-chat-tile-"] [data-testid="stColumn"] {
+            padding: 0;
+        }
+        [class*="st-key-chat-tile-"] [class*="st-key-delete-"] {
+            opacity: 0;
+            transition: opacity 160ms ease;
+        }
+        [class*="st-key-chat-tile-"]:hover [class*="st-key-delete-"] {
+            opacity: 1;
+        }
+        [class*="st-key-chat-tile-"] [class*="st-key-delete-"] button {
+            min-height: 44px;
+            color: #b8c1cc;
+        }
+        [class*="st-key-chat-tile-"] [class*="st-key-delete-"] button:hover {
+            color: #ff6b6b;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
     if "thread_id" not in st.session_state:
         st.session_state["thread_id"] = generate_thread_id()
     else:
@@ -48,12 +110,39 @@ def main():
         title = first_user_message.replace("\n", " ").strip()
         if len(title) > 35:
             title = f"{title[:32]}..."
-        if thread_id == st.session_state["thread_id"]:
-            title = f"Current: {title}"
 
-        if st.sidebar.button(title, key=f"conversation-{thread_id}", use_container_width=True):
-            st.session_state["thread_id"] = thread_id
-            st.rerun()
+        with st.sidebar.container(key=f"chat-tile-{thread_id}", border=False):
+            conversation_col, delete_col = st.columns([5, 1], gap="small", vertical_alignment="center")
+
+            is_current = thread_id == st.session_state["thread_id"]
+            if conversation_col.button(
+                title,
+                key=f"conversation-{thread_id}",
+                use_container_width=True,
+                type="primary" if is_current else "tertiary",
+            ):
+                st.session_state["thread_id"] = thread_id
+                st.rerun()
+
+            if delete_col.button(
+                "🗑",
+                key=f"delete-{thread_id}",
+                help="Delete this chat",
+                use_container_width=True,
+            ):
+                delete_thread(thread_id)
+                del st.session_state["conversations"][thread_id]
+
+                if thread_id == st.session_state["thread_id"]:
+                    if st.session_state["conversations"]:
+                        st.session_state["thread_id"] = next(
+                            reversed(st.session_state["conversations"])
+                        )
+                    else:
+                        st.session_state["thread_id"] = generate_thread_id()
+                        st.session_state["conversations"][st.session_state["thread_id"]] = []
+
+                st.rerun()
 
     message_history = st.session_state["conversations"][st.session_state["thread_id"]]
 
@@ -73,7 +162,10 @@ def main():
     def stream_response() -> Iterator[str]:
         for message_chunk, _ in chatbot.stream(
             {"messages": [HumanMessage(content=str(user_input))]},
-            config={"configurable": {"thread_id": st.session_state["thread_id"]}},
+            config={
+                "configurable": {"thread_id": st.session_state["thread_id"]},
+                "run_name": "chat_run",
+            },
             stream_mode="messages",
         ):
             content = message_chunk.content

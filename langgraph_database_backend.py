@@ -73,3 +73,7 @@ def retrieve_thread_history(thread_id: str) -> list[dict[str, str]]:
         })
 
     return history
+
+
+def delete_thread(thread_id: str) -> None:
+    checkpointer.delete_thread(thread_id)
