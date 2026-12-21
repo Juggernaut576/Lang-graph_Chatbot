@@ -1,105 +1,152 @@
 # LangGraph Chatbot
 
-A local chat application built with Streamlit, LangGraph, and Groq. It streams model replies to the browser and saves conversation state in a local SQLite database so saved conversations can be reopened after restarting the app.
+A local, tool-enabled chatbot built with Streamlit, LangGraph, LangChain, and Groq. The app streams assistant responses, supports web search, arithmetic, and stock quotes, and saves conversations in a local SQLite checkpoint database.
 
-## What the app does
+## Features
 
-- Sends user prompts to a Groq-hosted chat model.
-- Streams assistant output into the chat as it is generated.
-- Keeps separate conversations, each identified by a LangGraph thread ID.
-- Lists conversations in the sidebar and lets you switch between them or start a new one.
-- Stores LangGraph checkpoints in `chatbot.db` and reloads saved message histories when the app starts.
+- **Groq chat model:** uses `GROQ_MODEL`, defaulting to `openai/gpt-oss-20b`.
+- **Tool calling:** LangGraph routes model-requested tools through a `ToolNode` and returns results to the model for a final answer.
+- **Web search:** searches current information through the DDGS search integration, configured with Bing, Yahoo, and Brave backends.
+- **Calculator:** supports addition, subtraction, multiplication, and division.
+- **Stock quotes:** fetches Alpha Vantage global quotes when `ALPHAVANTAGE_API_KEY` is configured.
+- **Streaming chat:** displays assistant text as it arrives, while keeping tool execution results out of the visible assistant response.
+- **Conversation management:** start chats, switch between saved conversations, and delete conversations from the sidebar.
+- **Persistence:** LangGraph stores thread checkpoints in `chatbot.db`, allowing conversations to be restored after restarting the app.
+- **Readable responses:** the assistant is instructed to summarize tool results and avoid LaTeX for simple arithmetic; the UI also normalizes a common malformed currency-equation format.
+- **Auto-follow:** the chat follows new output while the reader is near the bottom and stops following if they scroll up.
 
 ## Requirements
 
 - Python 3.11 or newer
 - [uv](https://docs.astral.sh/uv/)
-- A Groq API key with access to the configured model
+- A Groq API key
+- An Alpha Vantage API key only if you want to use stock quotes
+- Internet access for Groq requests and web search
 
 ## Setup
 
-Clone the repository and enter the project directory:
+Clone the repository and enter its directory:
 
 ```powershell
 git clone https://github.com/Juggernaut576/Lang-graph_Chatbot.git
 cd Lang-graph_Chatbot
 ```
 
-Install the declared dependencies and create or update the project environment:
+Install the dependencies and create the project virtual environment:
 
 ```powershell
 uv sync
 ```
 
-Create a `.env` file in the project root:
+Create a `.env` file in the project root. Add your Groq key; the other settings are optional:
 
 ```dotenv
 GROQ_API_KEY=your_groq_api_key
-```
-
-The backend defaults to the Groq model `openai/gpt-oss-20b`. To select another model that your Groq account can access, set `GROQ_MODEL` in `.env`:
-
-```dotenv
 GROQ_MODEL=openai/gpt-oss-20b
+ALPHAVANTAGE_API_KEY=your_alpha_vantage_api_key
 ```
 
-Keep the API key private. Do not commit `.env` or share it.
-To enable the stock-price tool, also set `ALPHAVANTAGE_API_KEY` in `.env`.
+`GROQ_API_KEY` is required. `GROQ_MODEL` may be omitted to use the default. `ALPHAVANTAGE_API_KEY` is needed only for stock-price requests. Keep `.env` private: do not commit or share it.
 
 ## Run the application
 
-From the project directory, start Streamlit:
+From the repository directory, start Streamlit:
 
 ```powershell
 uv run streamlit run app.py
 ```
 
-Open the local address printed in the terminal. Stop the server with `Ctrl+C`.
+Open the local URL printed in the terminal, usually `http://localhost:8501`. Stop the server with `Ctrl+C`. After changing Python code, restart Streamlit if the browser does not pick up the update.
 
-## Application flow
+## Using the chatbot
 
-The application has three main layers:
+1. Enter a prompt in the chat box.
+2. The assistant responds directly or requests one or more tools.
+3. If a tool is requested, LangGraph runs it and returns its result to the model.
+4. The model uses the result to create the user-facing answer.
 
-1. **Entry point (`app.py`)** imports and calls `main()` from `streamit_frontend_database.py`.
-2. **Streamlit interface (`streamit_frontend_database.py`)** manages the chat screen, the currently selected thread, the sidebar, and response streaming.
-3. **LangGraph backend (`langgraph_database_backend.py`)** defines the chat state and graph, calls the Groq model, and persists graph checkpoints through SQLite.
+Available tools:
 
-When a browser session first runs the interface, it gets a UUID thread ID. The interface asks the backend for saved thread IDs and loads each thread's graph state to build the histories shown in the sidebar. Starting a new chat creates a new UUID and an empty in-memory display history; the new thread is written to SQLite when its first prompt is processed.
+| Tool | Purpose | Configuration |
+| --- | --- | --- |
+| `web_search` | Search for current web information | Internet access |
+| `calculator` | Add, subtract, multiply, or divide two numbers | None |
+| `get_stock_price` | Look up an Alpha Vantage global quote by ticker symbol | `ALPHAVANTAGE_API_KEY` |
 
-When a user submits a prompt, the interface:
+Use clear requests such as “Search for the current Vice President of India,” “Calculate 42 divided by 6,” or “Get the latest stock price for AAPL.” For stock quotes, provide a ticker symbol when possible.
 
-1. Adds the user message to the selected conversation's Streamlit session history and displays it.
-2. Sends a `HumanMessage` and the selected thread ID to `chatbot.stream()`.
-3. Receives message chunks from LangGraph in `messages` stream mode and yields text content to Streamlit's `st.write_stream`.
-4. Adds the completed assistant response to the displayed conversation history.
+## How it works
 
-The thread ID is passed as `configurable.thread_id`. This is how LangGraph associates the prompt with the correct conversation checkpoint and supplies that thread's previous graph state on subsequent prompts. The graph's `messages` state uses LangGraph's `add_messages` reducer, which appends new messages to the existing thread state rather than replacing the conversation.
+### Application layers
 
-## SQLite persistence and conversation history
+- **`app.py`** is the Streamlit entry point. It imports and runs `main()` from `streamit_frontend_database.py`.
+- **`streamit_frontend_database.py`** renders the chat, manages the selected conversation and sidebar, and streams assistant text.
+- **`langgraph_database_backend.py`** configures Groq, defines the tools and graph, and persists graph state using SQLite.
+- **`chatbot.db`** is created beside the backend and stores LangGraph checkpoints.
 
-The backend opens `chatbot.db` next to `langgraph_database_backend.py`, independent of the shell's current working directory. It creates a LangGraph `SqliteSaver`, calls its setup method to initialize the checkpointer tables, and compiles the graph with that checkpointer.
+### Tool-calling graph
 
-The database stores **LangGraph checkpoints**, not a separate application-managed messages table. Each chat invocation saves graph state against its thread ID. On startup, `retrieve_all_threads()` enumerates the thread IDs in the checkpoints. `retrieve_thread_history(thread_id)` reads the thread's current graph state and converts human and AI messages into the simple `user`/`assistant` records used by the Streamlit interface. Other message types are omitted from the displayed history.
+The graph has a `chat_node` and a `tools` node. The chat node invokes a Groq chat model with the available tools bound to it. LangGraph's `tools_condition` routes an assistant tool call to the `ToolNode`; after tool execution, the graph returns to the chat node so the model can produce a final answer. If no tool call is present, the graph ends that turn.
 
-Streamlit session state is used for the currently displayed conversation list during a browser session. SQLite is the durable store: it allows the interface to repopulate that list after an app restart. Keep and back up `chatbot.db` if you want to preserve conversations. The database can contain private conversation content, so do not commit it to a public repository or share it unintentionally.
+The web-search integration uses DDGS with Bing, Yahoo, and Brave backends rather than automatic engine selection. This avoids an automatic Wikipedia backend that can fail DNS resolution in some environments. If the configured providers are unreachable, the search tool returns an explicit unavailable result instead of crashing the chat.
+
+The Streamlit interface consumes LangGraph's `messages` stream. It displays assistant text from the chat node and skips tool-node output and assistant tool-call chunks. A small display formatter cleans up a known malformed currency multiplication expression without changing other response text.
+
+### Threads and saved conversations
+
+Each conversation has a UUID used as LangGraph's `configurable.thread_id`. The graph's `messages` state uses LangGraph's `add_messages` reducer to append new messages to the selected thread. The SQLite checkpointer stores graph state, including messages needed for future turns and tool calls.
+
+On startup, the sidebar loads saved thread IDs and retrieves each thread's human and assistant messages for display. Tool messages remain in graph state for the model but are omitted from the visible conversation history. Deleting a conversation in the sidebar removes its checkpoint thread from the database.
+
+Conversation state is durable across app restarts because it is stored in `chatbot.db`; Streamlit session state manages the currently displayed conversation list in the browser session. Back up the database if you want to preserve conversations.
+
+## Configuration
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `GROQ_API_KEY` | Yes | None | API key used by `ChatGroq`. |
+| `GROQ_MODEL` | No | `openai/gpt-oss-20b` | Groq model identifier. Choose a model available to your Groq account with tool-calling support. |
+| `ALPHAVANTAGE_API_KEY` | For stock quotes | None | API key used by the Alpha Vantage stock-price tool. |
+
+The application loads these variables from `.env` in the project root via `python-dotenv`. Environment variables already set in the process are also available.
 
 ## Project structure
 
-- `app.py` — Streamlit launch entry point.
-- `streamit_frontend_database.py` — chat UI, per-session selection state, sidebar conversation controls, and streamed response display.
-- `langgraph_database_backend.py` — Groq model configuration, LangGraph state and graph, SQLite checkpointer setup, thread enumeration, and history retrieval.
-- `pyproject.toml` — Python version requirement and direct project dependencies.
-- `uv.lock` — resolved dependency versions used by `uv sync`.
-- `.env` — local Groq API configuration; create it locally and keep it private.
-- `chatbot.db` — local SQLite checkpoint database, created in the project directory when the backend starts.
+```text
+.
+├── app.py                         # Streamlit launch entry point
+├── langgraph_database_backend.py  # Groq, tools, LangGraph, SQLite
+├── langgraph_tool_backend.py      # Compatibility exports for the tool backend
+├── streamit_frontend_database.py  # Chat UI, streaming, conversation sidebar
+├── pyproject.toml                 # Project metadata and dependencies
+├── uv.lock                        # Resolved dependency versions
+├── .env                           # Local API keys and settings; do not commit
+└── chatbot.db                     # Local conversation checkpoints
+```
 
-## Dependencies at a glance
+## Dependencies
 
-The project uses Streamlit for the web interface, LangGraph and its SQLite checkpointer integration for graph execution and persistence, LangChain Core for message types, `langchain-groq` for Groq model access, and `python-dotenv` to load `.env` configuration.
+The project dependencies are declared in `pyproject.toml` and pinned in `uv.lock`. They include:
+
+- `streamlit` for the web application
+- `langgraph` and `langgraph-checkpoint-sqlite` for graph execution and persistence
+- `langchain-core`, `langchain-groq`, and `langchain-community` for model and tool integrations
+- `ddgs` for web-search backends
+- `requests` for Alpha Vantage HTTP requests
+- `python-dotenv` for loading local environment configuration
+
+After changing dependencies, run `uv sync` to update the environment.
 
 ## Troubleshooting
 
-- **Missing or invalid API key:** confirm `.env` is in the project root and contains `GROQ_API_KEY` with a valid key.
-- **Model access error:** check that the model named by `GROQ_MODEL` (or the default model) is available to your Groq account.
-- **Conversations are missing:** confirm you are running the app from this project and that the expected `chatbot.db` file still exists next to `langgraph_database_backend.py`. If the database was deleted or moved, the prior checkpoints will not be available at the configured path.
-- **Dependencies are unavailable:** run `uv sync` from the project directory, then start Streamlit with the command above.
+- **Groq authentication error:** check that `GROQ_API_KEY` is set correctly in `.env`, then restart Streamlit.
+- **Model unavailable or tool calls are not produced:** verify `GROQ_MODEL` is available to your account and supports tool calling. The model decides whether a tool is appropriate for a prompt; explicitly ask it to use a tool when testing.
+- **Stock-price tool reports a missing key:** set `ALPHAVANTAGE_API_KEY` in `.env`. Stock quotes also depend on Alpha Vantage availability and account limits.
+- **Web search is unavailable:** confirm internet/DNS access. The search tool uses Bing, Yahoo, and Brave through DDGS; if those providers cannot be reached, the assistant receives an unavailable result and should not claim fresh search findings.
+- **A Python package cannot be imported:** run `uv sync` from the repository directory and relaunch with `uv run streamlit run app.py`.
+- **A new UI change is not visible:** stop the running process with `Ctrl+C`, start it again, and test in a new chat. Previously saved messages remain in the database.
+- **Conversations are missing:** confirm `chatbot.db` still exists beside `langgraph_database_backend.py`. If it was removed or moved, the saved checkpoints will not be available at that path.
+
+## Privacy and local data
+
+API keys are secrets; do not put real keys in source files or commit `.env`. `chatbot.db` contains saved conversation content and should also be treated as private. Keep local database files out of commits unless you intentionally want to publish their contents.
