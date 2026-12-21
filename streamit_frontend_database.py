@@ -109,6 +109,13 @@ def follow_chat_output() -> None:
     )
 
 
+TOOL_STATUS_LABELS = {
+    "web_search": "web search",
+    "get_stock_price": "stock-price lookup",
+    "calculator": "calculator",
+}
+
+
 def main():
     st.set_page_config(
         page_title="LangGraph Chatbot",
@@ -252,8 +259,13 @@ def main():
 
     user_input = st.chat_input("Type your message here...")
 
-    def stream_response() -> Iterator[str]:
+    def stream_response(status) -> Iterator[str]:
+        used_tools = []
+        final_response_started = False
+
         def assistant_chunks() -> Iterator[str]:
+            nonlocal final_response_started
+
             for message_chunk, metadata in chatbot.stream(
                 {"messages": [HumanMessage(content=str(user_input))]},
                 config={
@@ -262,13 +274,40 @@ def main():
                 },
                 stream_mode="messages",
             ):
+                node = metadata.get("langgraph_node")
+                if node == "chat_node":
+                    tool_calls = getattr(message_chunk, "tool_call_chunks", ()) or getattr(
+                        message_chunk, "tool_calls", ()
+                    )
+                    for tool_call in tool_calls:
+                        tool_name = tool_call.get("name")
+                        if tool_name and tool_name not in used_tools:
+                            used_tools.append(tool_name)
+                            label = TOOL_STATUS_LABELS.get(tool_name, tool_name)
+                            status.update(label=f"Calling {label}...")
+                            status.write(f"Calling {label}.")
+
+                elif node == "tools" and getattr(message_chunk, "type", None) == "tool":
+                    tool_name = getattr(message_chunk, "name", None)
+                    if tool_name:
+                        label = TOOL_STATUS_LABELS.get(tool_name, tool_name)
+                        status.write(f"{label.capitalize()} complete.")
+                    status.update(label="Preparing the answer...")
+
                 if (
-                    metadata.get("langgraph_node") != "chat_node"
+                    node != "chat_node"
                     or message_chunk.type not in ("ai", "AIMessageChunk")
                     or getattr(message_chunk, "tool_calls", ())
                     or getattr(message_chunk, "tool_call_chunks", ())
                 ):
                     continue
+
+                if not final_response_started:
+                    final_response_started = True
+                    if used_tools:
+                        status.update(label="Writing the final answer...")
+                    else:
+                        status.update(label="Responding directly...")
 
                 content = message_chunk.content
                 if isinstance(content, str):
@@ -279,6 +318,21 @@ def main():
                             yield block["text"]
 
         yield from format_assistant_chunks(assistant_chunks())
+        if used_tools:
+            labels = ", ".join(
+                TOOL_STATUS_LABELS.get(name, name) for name in used_tools
+            )
+            status.update(
+                label=f"Response complete - used {labels}",
+                state="complete",
+                expanded=True,
+            )
+        else:
+            status.update(
+                label="Response complete - normal chat",
+                state="complete",
+                expanded=True,
+            )
 
     if user_input:
         message_history.append({"role": "user", "content": user_input})
@@ -287,7 +341,8 @@ def main():
 
         with st.chat_message("assistant"):
             follow_chat_output()
-            ai_message = st.write_stream(stream_response)
+            with st.status("Starting response...", expanded=True) as response_status:
+                ai_message = st.write_stream(stream_response(response_status))
 
         message_history.append({"role": "assistant", "content": ai_message})
 

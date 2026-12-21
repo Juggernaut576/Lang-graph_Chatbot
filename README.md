@@ -10,6 +10,7 @@ A local, tool-enabled chatbot built with Streamlit, LangGraph, LangChain, and Gr
 - **Calculator:** supports addition, subtraction, multiplication, and division.
 - **Stock quotes:** fetches Alpha Vantage global quotes when `ALPHAVANTAGE_API_KEY` is configured.
 - **Streaming chat:** displays assistant text as it arrives, while keeping tool execution results out of the visible assistant response.
+- **Execution status:** a status container shows when the assistant is replying directly, which tool is running, and which tools were used when the response completes.
 - **Conversation management:** start chats, switch between saved conversations, and delete conversations from the sidebar.
 - **Persistence:** LangGraph stores thread checkpoints in `chatbot.db`, allowing conversations to be restored after restarting the app.
 - **Readable responses:** the assistant is instructed to summarize tool results and avoid LaTeX for simple arithmetic; the UI also normalizes a common malformed currency-equation format.
@@ -90,7 +91,7 @@ The graph has a `chat_node` and a `tools` node. The chat node invokes a Groq cha
 
 The web-search integration uses DDGS with Bing, Yahoo, and Brave backends rather than automatic engine selection. This avoids an automatic Wikipedia backend that can fail DNS resolution in some environments. If the configured providers are unreachable, the search tool returns an explicit unavailable result instead of crashing the chat.
 
-The Streamlit interface consumes LangGraph's `messages` stream. It displays assistant text from the chat node and skips tool-node output and assistant tool-call chunks. A small display formatter cleans up a known malformed currency multiplication expression without changing other response text.
+The Streamlit interface consumes LangGraph's `messages` stream. It displays assistant text from the chat node and skips tool-node output and assistant tool-call chunks. A status container reports direct responses or tool activity and marks the completed response with the tools used. A small display formatter cleans up a known malformed currency multiplication expression without changing other response text.
 
 ### Threads and saved conversations
 
