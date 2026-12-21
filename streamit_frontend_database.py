@@ -3,7 +3,6 @@ from collections.abc import Iterator
 from uuid import uuid4
 
 import streamlit as st
-import streamlit.components.v1 as components
 from langchain_core.messages import HumanMessage
 
 from langgraph_database_backend import (
@@ -58,7 +57,7 @@ def format_assistant_chunks(chunks: Iterator[str]) -> Iterator[str]:
 
 
 def follow_chat_output() -> None:
-    components.html(
+    st.iframe(
         """
         <script>
         const parentWindow = window.parent;
@@ -105,7 +104,9 @@ def follow_chat_output() -> None:
         }, 300000);
         </script>
         """,
-        height=0,
+        width=1,
+        height=1,
+        alt="Chat auto-scroll observer",
     )
 
 
