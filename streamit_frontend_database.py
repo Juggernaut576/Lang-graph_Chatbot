@@ -1,7 +1,9 @@
+import re
 from collections.abc import Iterator
 from uuid import uuid4
 
 import streamlit as st
+import streamlit.components.v1 as components
 from langchain_core.messages import HumanMessage
 
 from langgraph_database_backend import (
@@ -14,6 +16,97 @@ from langgraph_database_backend import (
 
 def generate_thread_id():
     return str(uuid4())
+
+
+MALFORMED_CURRENCY_MULTIPLICATION = re.compile(
+    r"\\?\[\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*\\times\s*"
+    r"(\$\s*[0-9][0-9,]*(?:\.[0-9]+)?)\s*;\s*=\s*;\s*"
+    r"(\$\s*[0-9][0-9,]*(?:\.[0-9]+)?)\s*\\?\]"
+)
+
+
+def format_assistant_response(content: str) -> str:
+    return MALFORMED_CURRENCY_MULTIPLICATION.sub(r"\1 × \2 = \3", content)
+
+
+def format_assistant_chunks(chunks: Iterator[str]) -> Iterator[str]:
+    pending = ""
+    for chunk in chunks:
+        pending += chunk
+        while pending:
+            start = pending.find("[")
+            if start == -1:
+                yield pending
+                pending = ""
+                break
+
+            if start > 0 and pending[start - 1] == "\\":
+                start -= 1
+            if start:
+                yield pending[:start]
+                pending = pending[start:]
+
+            end = pending.find("]")
+            if end == -1:
+                break
+
+            yield format_assistant_response(pending[: end + 1])
+            pending = pending[end + 1 :]
+
+    if pending:
+        yield format_assistant_response(pending)
+
+
+def follow_chat_output() -> None:
+    components.html(
+        """
+        <script>
+        const parentWindow = window.parent;
+        const doc = parentWindow.document;
+        const message = window.frameElement?.closest('[data-testid="stChatMessage"]');
+
+        function findScrollContainer(element) {
+            while (element && element !== doc.body) {
+                const overflowY = parentWindow.getComputedStyle(element).overflowY;
+                if (overflowY === "auto" || overflowY === "scroll") {
+                    return element;
+                }
+                element = element.parentElement;
+            }
+            return doc.scrollingElement || doc.documentElement;
+        }
+
+        const scrollContainer = findScrollContainer(message);
+        let shouldFollow = true;
+
+        function updateFollowState() {
+            shouldFollow =
+                scrollContainer.scrollHeight - scrollContainer.scrollTop -
+                scrollContainer.clientHeight < 120;
+        }
+
+        function scrollToLatest() {
+            if (shouldFollow) {
+                scrollContainer.scrollTop = scrollContainer.scrollHeight;
+            }
+        }
+
+        scrollContainer.addEventListener("scroll", updateFollowState, {passive: true});
+        const observer = new MutationObserver(scrollToLatest);
+        observer.observe(message || scrollContainer, {
+            childList: true,
+            characterData: true,
+            subtree: true
+        });
+        scrollToLatest();
+        setTimeout(() => {
+            observer.disconnect();
+            scrollContainer.removeEventListener("scroll", updateFollowState);
+        }, 300000);
+        </script>
+        """,
+        height=0,
+    )
 
 
 def main():
@@ -153,28 +246,39 @@ def main():
     for message in message_history:
         with st.chat_message(message["role"]):
             if message["role"] == "assistant":
-                st.markdown(message["content"])
+                st.markdown(format_assistant_response(message["content"]))
             else:
                 st.text(message["content"])
 
     user_input = st.chat_input("Type your message here...")
 
     def stream_response() -> Iterator[str]:
-        for message_chunk, _ in chatbot.stream(
-            {"messages": [HumanMessage(content=str(user_input))]},
-            config={
-                "configurable": {"thread_id": st.session_state["thread_id"]},
-                "run_name": "chat_run",
-            },
-            stream_mode="messages",
-        ):
-            content = message_chunk.content
-            if isinstance(content, str):
-                yield content
-            elif isinstance(content, list):
-                for block in content:
-                    if isinstance(block, dict) and isinstance(block.get("text"), str):
-                        yield block["text"]
+        def assistant_chunks() -> Iterator[str]:
+            for message_chunk, metadata in chatbot.stream(
+                {"messages": [HumanMessage(content=str(user_input))]},
+                config={
+                    "configurable": {"thread_id": st.session_state["thread_id"]},
+                    "run_name": "chat_run",
+                },
+                stream_mode="messages",
+            ):
+                if (
+                    metadata.get("langgraph_node") != "chat_node"
+                    or message_chunk.type not in ("ai", "AIMessageChunk")
+                    or getattr(message_chunk, "tool_calls", ())
+                    or getattr(message_chunk, "tool_call_chunks", ())
+                ):
+                    continue
+
+                content = message_chunk.content
+                if isinstance(content, str):
+                    yield content
+                elif isinstance(content, list):
+                    for block in content:
+                        if isinstance(block, dict) and isinstance(block.get("text"), str):
+                            yield block["text"]
+
+        yield from format_assistant_chunks(assistant_chunks())
 
     if user_input:
         message_history.append({"role": "user", "content": user_input})
@@ -182,6 +286,7 @@ def main():
             st.text(user_input)
 
         with st.chat_message("assistant"):
+            follow_chat_output()
             ai_message = st.write_stream(stream_response)
 
         message_history.append({"role": "assistant", "content": ai_message})

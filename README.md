@@ -44,6 +44,7 @@ GROQ_MODEL=openai/gpt-oss-20b
 ```
 
 Keep the API key private. Do not commit `.env` or share it.
+To enable the stock-price tool, also set `ALPHAVANTAGE_API_KEY` in `.env`.
 
 ## Run the application
 
