@@ -1,37 +1,23 @@
-"""Compatibility exports for the database-backed tool chatbot."""
+"""Compatibility exports for the MCP-backed chatbot backend."""
 
 from langgraph_database_backend import (
     ChatState,
-    calculator,
-    chat_node,
-    chatbot,
-    checkpointer,
     delete_thread,
-    get_stock_price,
     llm,
-    llm_with_tools,
     retrieve_all_threads,
+    retrieve_conversations,
     retrieve_thread_history,
-    search_tool,
-    tool_node,
-    tools,
-    web_search,
+    stream_chat,
 )
+from mcp_client import mcp_client
 
 __all__ = [
     "ChatState",
-    "calculator",
-    "chat_node",
-    "chatbot",
-    "checkpointer",
     "delete_thread",
-    "get_stock_price",
     "llm",
-    "llm_with_tools",
+    "mcp_client",
     "retrieve_all_threads",
+    "retrieve_conversations",
     "retrieve_thread_history",
-    "search_tool",
-    "tool_node",
-    "tools",
-    "web_search",
+    "stream_chat",
 ]

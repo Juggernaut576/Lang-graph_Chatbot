@@ -4,12 +4,13 @@ version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
     "langchain-core",
-    "langchain-community",
     "langchain-groq",
     "langgraph",
     "langgraph-checkpoint-sqlite",
     "python-dotenv",
-    "requests",
+    "httpx",
     "streamlit",
     "ddgs",
+    "langchain-mcp-adapters>=0.3.2",
+    "mcp>=1.30.0",
 ]

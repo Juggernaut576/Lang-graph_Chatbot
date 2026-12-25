@@ -1,20 +1,28 @@
+import asyncio
 import re
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from uuid import uuid4
 
 import streamlit as st
 from langchain_core.messages import HumanMessage
 
 from langgraph_database_backend import (
-    chatbot,
     delete_thread,
-    retrieve_all_threads,
-    retrieve_thread_history,
+    retrieve_conversations,
+    stream_chat,
 )
+from mcp_client import load_mcp_tools, print_mcp_status
 
 
 def generate_thread_id():
     return str(uuid4())
+
+
+@st.cache_resource
+def initialize_mcp_servers():
+    tools = asyncio.run(load_mcp_tools())
+    print_mcp_status(tools)
+    return tools
 
 
 MALFORMED_CURRENCY_MULTIPLICATION = re.compile(
@@ -28,9 +36,9 @@ def format_assistant_response(content: str) -> str:
     return MALFORMED_CURRENCY_MULTIPLICATION.sub(r"\1 × \2 = \3", content)
 
 
-def format_assistant_chunks(chunks: Iterator[str]) -> Iterator[str]:
+async def format_assistant_chunks(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
     pending = ""
-    for chunk in chunks:
+    async for chunk in chunks:
         pending += chunk
         while pending:
             start = pending.find("[")
@@ -123,6 +131,7 @@ def main():
         page_icon="💬",
         layout="wide",
     )
+    initialize_mcp_servers()
 
     st.markdown(
         """
@@ -187,11 +196,7 @@ def main():
     st.sidebar.title("LangGraph Chatbot")
 
     if "conversations" not in st.session_state:
-        thread_ids = retrieve_all_threads()
-        st.session_state["conversations"] = {
-            thread_id: retrieve_thread_history(thread_id)
-            for thread_id in thread_ids
-        }
+        st.session_state["conversations"] = asyncio.run(retrieve_conversations())
 
     st.session_state["conversations"].setdefault(st.session_state["thread_id"], [])
 
@@ -231,7 +236,7 @@ def main():
                 help="Delete this chat",
                 use_container_width=True,
             ):
-                delete_thread(thread_id)
+                asyncio.run(delete_thread(thread_id))
                 del st.session_state["conversations"][thread_id]
 
                 if thread_id == st.session_state["thread_id"]:
@@ -260,20 +265,19 @@ def main():
 
     user_input = st.chat_input("Type your message here...")
 
-    def stream_response(status) -> Iterator[str]:
+    async def stream_response(status) -> AsyncIterator[str]:
         used_tools = []
         final_response_started = False
 
-        def assistant_chunks() -> Iterator[str]:
+        async def assistant_chunks() -> AsyncIterator[str]:
             nonlocal final_response_started
 
-            for message_chunk, metadata in chatbot.stream(
-                {"messages": [HumanMessage(content=str(user_input))]},
+            async for message_chunk, metadata in stream_chat(
+                [HumanMessage(content=str(user_input))],
                 config={
                     "configurable": {"thread_id": st.session_state["thread_id"]},
                     "run_name": "chat_run",
                 },
-                stream_mode="messages",
             ):
                 node = metadata.get("langgraph_node")
                 if node == "chat_node":
@@ -318,7 +322,8 @@ def main():
                         if isinstance(block, dict) and isinstance(block.get("text"), str):
                             yield block["text"]
 
-        yield from format_assistant_chunks(assistant_chunks())
+        async for chunk in format_assistant_chunks(assistant_chunks()):
+            yield chunk
         if used_tools:
             labels = ", ".join(
                 TOOL_STATUS_LABELS.get(name, name) for name in used_tools
