@@ -46,9 +46,12 @@ Create a `.env` file in the project root. Add your Groq key; the other settings 
 GROQ_API_KEY=your_groq_api_key
 GROQ_MODEL=openai/gpt-oss-20b
 ALPHAVANTAGE_API_KEY=your_alpha_vantage_api_key
+GITHUB_MCP_TOKEN=your_read_only_github_token
 ```
 
-`GROQ_API_KEY` is required. `GROQ_MODEL` may be omitted to use the default. `ALPHAVANTAGE_API_KEY` is needed only for stock-price requests. Keep `.env` private: do not commit or share it.
+`GROQ_API_KEY` is required. `GROQ_MODEL` may be omitted to use the default. `ALPHAVANTAGE_API_KEY` is needed only for stock-price requests. `GITHUB_MCP_TOKEN` is optional and enables the read-only GitHub MCP server. Keep `.env` private: do not commit or share it.
+
+The app connects to [DeepWiki's public MCP server](https://docs.devin.ai/work-with-devin/deepwiki-mcp) by default and enables [GitHub's read-only MCP server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md) when `GITHUB_MCP_TOKEN` is set. Use a fine-grained GitHub token with only the repository read permissions you need. Additional remote MCP servers can be added in `remote_mcp_servers.json`; use `remote_mcp_servers.example.json` as a template. Each entry supports HTTPS `streamable_http` or `sse` endpoints. Put authentication values in `.env` and reference their variable names with `headers_env`; do not store tokens in the JSON file. Restart Streamlit after changing the remote server list.
 
 ## Run the application
 
@@ -60,7 +63,7 @@ uv run streamlit run app.py
 
 Open the local URL printed in the terminal, usually `http://localhost:8501`. Stop the server with `Ctrl+C`. After changing Python code, restart Streamlit if the browser does not pick up the update.
 
-To connect to both local MCP servers once and print the discovered tool definitions in the terminal, run:
+To connect to the configured local and remote MCP servers once and print their discovered tool definitions in the terminal, run:
 
 ```powershell
 uv run python mcp_client.py
@@ -77,9 +80,11 @@ Available tools:
 
 | Tool | Purpose | Configuration |
 | --- | --- | --- |
-| `web_search` | Search for current web information | Internet access |
-| `calculator` | Add, subtract, multiply, or divide two numbers | None |
-| `get_stock_price` | Look up an Alpha Vantage global quote by ticker symbol | `ALPHAVANTAGE_API_KEY` |
+| `search_web_search` | Search for current web information | Internet access |
+| `utilities_calculator` | Add, subtract, multiply, or divide two numbers | None |
+| `utilities_get_stock_price` | Look up an Alpha Vantage global quote by ticker symbol | `ALPHAVANTAGE_API_KEY` |
+| `deepwiki_*` | Ask questions and read documentation for public GitHub repositories | Public remote server |
+| `github_*` | Read GitHub repositories and related information using the read-only server | `GITHUB_MCP_TOKEN` |
 
 Use clear requests such as “Search for the current Vice President of India,” “Calculate 42 divided by 6,” or “Get the latest stock price for AAPL.” For stock quotes, provide a ticker symbol when possible.
 
@@ -90,13 +95,15 @@ Use clear requests such as “Search for the current Vice President of India,”
 - **`app.py`** is the Streamlit entry point. It imports and runs `main()` from `streamit_frontend_database.py`.
 - **`streamit_frontend_database.py`** renders the chat, manages the selected conversation and sidebar, and streams assistant text.
 - **`langgraph_database_backend.py`** configures Groq, connects to local MCP servers, builds the asynchronous graph, and persists graph state using the async SQLite checkpointer.
-- **`mcp_client.py`** configures the multi-server MCP client and asynchronously loads tools from both local servers.
+- **`mcp_client.py`** configures the multi-server MCP client, asynchronously loads local and remote tools, and reads additional remote server settings.
 - **`mcp_servers.py`** provides both local MCP servers: web search, and calculator/stock tools.
 - **`chatbot.db`** is created beside the backend and stores LangGraph checkpoints.
 
 ### Tool-calling graph
 
-The graph has a `chat_node` and a `tools` node. At Streamlit startup, `MultiServerMCPClient` loads tools from the local search and utilities servers, prints the discovered tool definitions to the terminal, and caches them for chat runs. The adapter starts each server as a local stdio subprocess; no MCP network port is opened. LangGraph's `tools_condition` routes an assistant tool call to the `ToolNode`; after async MCP tool execution, the graph returns to the chat node so the model can produce a final answer. If no tool call is present, the graph ends that turn. Each async graph operation opens and closes its SQLite checkpointer in the same event loop.
+The graph has a `chat_node` and a `tools` node. At Streamlit startup, `MultiServerMCPClient` loads tools from the local search and utilities servers, DeepWiki, GitHub when configured, and any servers in `remote_mcp_servers.json`; it prints the discovered tool definitions to the terminal and caches them for chat runs. Local servers use stdio; remote servers use HTTPS. Remote tool names are prefixed with their server names to prevent collisions. LangGraph's `tools_condition` routes an assistant tool call to the `ToolNode`; after async MCP tool execution, the graph returns to the chat node so the model can produce a final answer. If no tool call is present, the graph ends that turn. Each async graph operation opens and closes its SQLite checkpointer in the same event loop.
+
+Only configure remote MCP servers you trust. When selected, a remote server receives the tool arguments sent by the model, which may contain parts of the user's request.
 
 The web-search MCP server uses DDGS with Bing, Yahoo, and Brave backends rather than automatic engine selection. This avoids an automatic Wikipedia backend that can fail DNS resolution in some environments. If the configured providers are unreachable, the search tool returns an explicit unavailable result instead of crashing the chat. The utilities server reads `ALPHAVANTAGE_API_KEY` from the project `.env` for stock quotes.
 
@@ -130,6 +137,7 @@ The application loads these variables from `.env` in the project root via `pytho
 ├── langgraph_tool_backend.py      # Compatibility exports for the tool backend
 ├── streamit_frontend_database.py  # Chat UI, streaming, conversation sidebar
 ├── mcp_servers.py                 # Local search and utility MCP servers
+├── remote_mcp_servers.example.json # Template for optional remote MCP servers
 ├── pyproject.toml                 # Project metadata and dependencies
 ├── uv.lock                        # Resolved dependency versions
 ├── .env                           # Local API keys and settings; do not commit

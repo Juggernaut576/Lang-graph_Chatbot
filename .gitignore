@@ -1,4 +1,5 @@
 .env
+remote_mcp_servers.json
 .venv/
 .idea/
 __pycache__/

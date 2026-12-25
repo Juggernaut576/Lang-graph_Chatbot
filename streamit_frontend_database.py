@@ -125,6 +125,15 @@ TOOL_STATUS_LABELS = {
 }
 
 
+def tool_status_label(tool_name: str) -> str:
+    if tool_name in TOOL_STATUS_LABELS:
+        return TOOL_STATUS_LABELS[tool_name]
+    for name, label in TOOL_STATUS_LABELS.items():
+        if tool_name.endswith(f"_{name}"):
+            return label
+    return tool_name
+
+
 def main():
     st.set_page_config(
         page_title="LangGraph Chatbot",
@@ -288,14 +297,14 @@ def main():
                         tool_name = tool_call.get("name")
                         if tool_name and tool_name not in used_tools:
                             used_tools.append(tool_name)
-                            label = TOOL_STATUS_LABELS.get(tool_name, tool_name)
+                            label = tool_status_label(tool_name)
                             status.update(label=f"Calling {label}...")
                             status.write(f"Calling {label}.")
 
                 elif node == "tools" and getattr(message_chunk, "type", None) == "tool":
                     tool_name = getattr(message_chunk, "name", None)
                     if tool_name:
-                        label = TOOL_STATUS_LABELS.get(tool_name, tool_name)
+                        label = tool_status_label(tool_name)
                         status.write(f"{label.capitalize()} complete.")
                     status.update(label="Preparing the answer...")
 
@@ -326,7 +335,7 @@ def main():
             yield chunk
         if used_tools:
             labels = ", ".join(
-                TOOL_STATUS_LABELS.get(name, name) for name in used_tools
+                tool_status_label(name) for name in used_tools
             )
             status.update(
                 label=f"Response complete - used {labels}",
